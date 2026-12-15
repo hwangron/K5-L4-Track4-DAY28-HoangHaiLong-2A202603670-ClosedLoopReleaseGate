@@ -3,7 +3,7 @@
 ## 1. Khai báo sử dụng công cụ AI
 
 - Công cụ đã dùng (ghi `Không sử dụng` nếu tự làm hoàn toàn): Claude Code (Anthropic) với nhiều agent con do một agent điều phối giao việc qua thư mục `handoff/`: `lab-coder` (viết code `starter/*`), `lab-reviewer` (rà soát), `lab-runner` (chạy test, `run.py all`, `evaluate.py`, commit) và `lab-reporter` (điền báo cáo này).
-- Mục đích sử dụng: cài đặt các hàm trong `starter/` và sửa 4 lỗi cài sẵn B1–B4, rà soát mã, chạy kiểm thử và điền `REPORT.md`/`REFLECTION.md` từ số đo trong `results/`. Em tự điền mục 1 (5 dự đoán) trong `REPORT.md`, không dùng AI.
+- Mục đích sử dụng: cài đặt các hàm trong `starter/` và sửa 4 lỗi cài sẵn B1–B4, rà soát mã, chạy kiểm thử và điền `REPORT.md`/`REFLECTION.md` từ số đo trong `results/`. Em nhờ AI điền mục 1 (5 dự đoán) trong `REPORT.md`, có nhờ AI giải thích.
 
 ## 2. Kiểm chứng độc lập
 
