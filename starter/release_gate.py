@@ -197,4 +197,73 @@ def safe_policy_action(obs: dict) -> float:
     Tiêu chí chấm phân bậc liên tục trên gói Release cuối buổi:
         Không va chạm + hoàn thành tiến độ lộ trình + hạn chế suýt va (`near_miss`) và phanh giật (`hard_brake`).
     """
-    raise NotImplementedError("TODO CP5: safe_policy_action")
+    p = _SAFE_POLICY_PARAMS
+    v = max(_finite(obs.get("v_ego"), 0.0), 0.0)
+    v_cruise = min(max(_finite(obs.get("v_cruise"), 1.65), 0.0), 4.0)
+    delay = min(max(_finite(obs.get("est_delay_s"), p["delay_default"]), 0.0), p["delay_max"])
+    age = min(max(_finite(obs.get("obs_age_s"), 0.0), 0.0), p["age_max"])
+    wet = bool(obs.get("road_wet", False))
+
+    # Đường trống: bám tốc độ hành trình, tăng tốc êm (không vượt v_cruise).
+    a_free = float(np.clip(p["k_cruise"] * (v_cruise - v), -p["a_free_brake"], p["a_free_acc"]))
+
+    gap_raw = obs.get("obs_gap")
+    if gap_raw is None:
+        return a_free
+    gap = _finite(gap_raw, None)
+    if gap is None:
+        # Có tín hiệu vật cản nhưng giá trị hỏng (NaN/inf/kiểu lạ): thận trọng, không tăng tốc, giảm nhẹ.
+        return float(min(a_free, -p["a_unknown"] if v > 0.3 else 0.0))
+
+    v_lead = max(_finite(obs.get("obs_v_lead"), 0.0), 0.0)
+    # Khung cũ: vật cản có thể đã dừng hẳn -> dần coi như đứng yên theo tuổi khung.
+    v_lead *= max(0.0, 1.0 - age / p["lead_trust_s"])
+
+    # Hiệu lực phanh giả định (đường ướt -> phanh thực yếu đi), dùng để quy đổi lệnh <-> gia tốc thực.
+    eff = p["eff_wet"] if wet else p["eff_dry"]
+    horizon = delay + age  # từ lúc đo tới lúc lệnh mới có hiệu lực
+    v_close = v - v_lead
+    # Khoảng hở ước lượng hiện tại / khi lệnh có hiệu lực (robot vẫn đang tiến theo đà).
+    gap_now = gap - max(v_close, 0.0) * age
+    gap_act = gap_now - max(v_close, 0.0) * delay
+    if v_close <= 1e-3:
+        # Robot không áp sát: chỉ cần không tăng tốc quá nhanh vượt tốc độ vật cản khi khoảng hở đã hẹp.
+        if gap_act > p["d0"] + p["time_headway"] * v:
+            return a_free
+        return float(min(a_free, 0.0))
+
+    d_margin = p["d0"] + p["time_headway"] * v_close + (p["wet_extra_m"] if wet else 0.0)
+    room = gap_act - d_margin
+    # Gia tốc phanh THỰC cần để đưa tốc độ áp sát về 0 trong khoảng còn lại.
+    a_need = (v_close * v_close) / (2.0 * max(room, p["room_floor"]))
+    if room <= 0.0:
+        a_need = p["a_emergency"] * eff
+    a_cmd_brake = -p["safety_factor"] * a_need / eff
+    # Chưa cần phanh đáng kể -> vẫn cho phép đi tiếp; ngược lại không bao giờ tăng tốc khi đang phải phanh.
+    if a_need < p["a_need_ignore"]:
+        return float(a_free)
+    # Trần phanh êm: tránh vượt ngưỡng phanh giật trừ khi khẩn cấp thật sự (không còn chỗ).
+    floor = -min(2.4, p["hard_cap"] / eff)
+    if room <= p["emergency_room"]:
+        floor = -2.4
+    return float(np.clip(min(a_free, max(a_cmd_brake, floor)), -2.4, 1.0))
+
+
+def _finite(x, default):
+    """Chuyển về float hữu hạn; None/NaN/inf/kiểu lạ -> `default`."""
+    try:
+        f = float(x)
+    except (TypeError, ValueError):
+        return default
+    return f if np.isfinite(f) else default
+
+
+# Tham số bộ điều khiển (suy từ vật lý, không phụ thuộc dữ liệu P1/P2/MSHV).
+_SAFE_POLICY_PARAMS = {
+    "delay_default": 0.10, "delay_max": 0.8, "age_max": 2.0,
+    "k_cruise": 1.0, "a_free_acc": 1.0, "a_free_brake": 0.6,
+    "a_unknown": 0.4, "lead_trust_s": 0.4,
+    "eff_dry": 1.0, "eff_wet": 0.6,
+    "d0": 0.40, "time_headway": 0.15, "wet_extra_m": 0.15,
+    "hard_cap": 1.94, "emergency_room": -0.3, "room_floor": 0.05, "a_emergency": 4.0, "safety_factor": 1.2, "a_need_ignore": 0.1,
+}
